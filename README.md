@@ -8,7 +8,7 @@ Used by [CVM Eventi Countdown](https://github.com/CVMEventi/Countdown).
 npm install openmediatransport
 ```
 
-The package bundles libomt 1.0.0.14 and its VMX codec for each platform and builds the addon on install, so a C++ toolchain is needed (Xcode command line tools, Visual Studio Build Tools, or `build-essential`).
+The package bundles libomt 1.0.0.19 and its VMX codec for each platform and builds the addon on install, so a C++ toolchain is needed (Xcode command line tools, Visual Studio Build Tools, or `build-essential`).
 
 ## Requirements
 
@@ -16,7 +16,7 @@ The package bundles libomt 1.0.0.14 and its VMX codec for each platform and buil
 |---|---|---|
 | macOS 12 or later | x64, arm64 | |
 | Windows 10 or later | x64, arm64 | |
-| Linux with glibc 2.38 or later | x64, arm64 | e.g. Ubuntu 24.04, Debian 13, Fedora 39. Needs Avahi: `libavahi-client3` and a running `avahi-daemon` (`avahi-libs` and `avahi` on Fedora) |
+| Linux with glibc 2.34 or later | x64, arm64 | e.g. Ubuntu 22.04, Debian 12, Fedora 35. Needs Avahi: `libavahi-client3` and a running `avahi-daemon` (`avahi-libs` and `avahi` on Fedora) |
 
 Node.js 20 or later, or Electron (the addon uses Node-API, so no rebuild per Electron version is needed beyond the install-time build).
 
@@ -91,6 +91,11 @@ See [index.d.ts](index.d.ts) for the full API and [examples/](examples/) for run
 
 libomt logs to `~/.OMT/logs` (`C:\ProgramData\OMT\logs` on Windows), which is the first place to look when a sender or receiver cannot be created.
 
+## Changes in 0.1.1
+
+- libomt and libvmx 1.0.0.19 (from 1.0.0.14). Upstream fixes include a memory leak for every sender and receiver created, macOS discovery leaks and possible deadlocks, Windows receive stalls, and VMX codec hardening against malformed data.
+- The Linux libraries are now built on Ubuntu 22.04, so they load on glibc 2.34 and later (Ubuntu 22.04, Debian 12) instead of 2.38.
+
 ## Changes in 0.1.0
 
 - `Sender.send()` returns a promise and no longer blocks the event loop.
@@ -102,6 +107,10 @@ libomt logs to `~/.OMT/logs` (`C:\ProgramData\OMT\logs` on Windows), which is th
 - On Linux a missing Avahi daemon throws `ERR_OMT_NO_AVAHI` instead of aborting the process.
 - The enums are plain frozen objects available on every platform.
 - Requires Node.js 20 or later, and macOS 12 or later.
+
+## Bundled libraries
+
+The macOS and Windows libraries come from the upstream [binary release](https://github.com/openmediatransport/libomtnet/releases). Upstream publishes no Linux binaries: `scripts/linux-libs/build.sh` builds them from the release's sources in Ubuntu 22.04 containers (needs Docker), with the commits it uses pinned at the top of the script.
 
 ## Development
 
