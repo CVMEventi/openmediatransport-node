@@ -13,12 +13,15 @@
       "cflags_cc!": ["-fno-exceptions"],
       "conditions": [
         ["OS=='linux' and target_arch=='x64'", {
-          "include_dirs": ["lib/linux-amd64"],
-          "libraries": ["<(module_root_dir)/lib/linux-amd64/libomt.so"],
+          "include_dirs": ["lib/linux-x64"],
+          "libraries": ["<(module_root_dir)/lib/linux-x64/libomt.so"],
           "ldflags": ["-Wl,-rpath,'$$ORIGIN'"],
           "copies": [{
             "destination": "<(PRODUCT_DIR)",
-            "files": ["lib/linux-amd64/libomt.so"]
+            "files": [
+              "lib/linux-x64/libomt.so",
+              "lib/linux-x64/libvmx.so"
+            ]
           }]
         }],
         ["OS=='linux' and target_arch=='arm64'", {
@@ -27,7 +30,10 @@
           "ldflags": ["-Wl,-rpath,'$$ORIGIN'"],
           "copies": [{
             "destination": "<(PRODUCT_DIR)",
-            "files": ["lib/linux-arm64/libomt.so"]
+            "files": [
+              "lib/linux-arm64/libomt.so",
+              "lib/linux-arm64/libvmx.so"
+            ]
           }]
         }],
         ["OS=='mac'", {
