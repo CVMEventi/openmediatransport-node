@@ -4,7 +4,7 @@
  * Run:  node examples/discovery.js
  */
 
-import { getAddresses } from '..';
+import { getAddresses } from '../index.js';
 
 const sources = getAddresses();
 

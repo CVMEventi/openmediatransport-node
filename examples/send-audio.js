@@ -13,7 +13,7 @@
  *  or:  node examples/send-audio.js "My Source" 48000 2 480 1000
  */
 
-import { Sender, FrameType, Codec, Quality } from '..';
+import { Sender, FrameType, Codec, Quality } from '../index.js';
 
 // ── Configuration ─────────────────────────────────────────────────────────────
 
@@ -79,7 +79,8 @@ const logEvery = Math.round(sampleRate / samplesPerChannel) * 5; // every ~5 sec
 
 while (running) {
   const data = makeSineFrame();
-  tx.send({ ...frameBase, data });
+  // send() resolves once libomt has taken the frame; it paces audio to the sample rate.
+  await tx.send({ ...frameBase, data });
   frameCount++;
 
   if (frameCount % logEvery === 0) {
@@ -90,7 +91,6 @@ while (running) {
     );
   }
 
-  await new Promise(r => setImmediate(r));
 }
 
 // ── Cleanup ───────────────────────────────────────────────────────────────────

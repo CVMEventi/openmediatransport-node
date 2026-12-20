@@ -50,3 +50,5 @@ node_modules/
 # IDE related
 .idea
 .claude
+# Native build output and editor files
+.DS_Store

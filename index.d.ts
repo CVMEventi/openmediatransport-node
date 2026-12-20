@@ -12,19 +12,30 @@ export declare const FrameType: {
 };
 export type FrameTypeValue = typeof FrameType[keyof typeof FrameType];
 
+/** FourCC codes, little-endian: e.g. UYVY = 0x59565955. */
 export declare const Codec: {
-  readonly VMX1: number; // Fast compressed video codec
-  readonly FPA1: number; // 32-bit floating-point planar audio
-  readonly UYVY: number; // 16bpp YUV 4:2:2
-  readonly YUY2: number; // 16bpp YUV 4:2:2, YUYV pixel order
-  readonly BGRA: number; // 32bpp RGBA
-  readonly NV12: number; // Planar 4:2:0, Y + interleaved UV
-  readonly YV12: number; // Planar 4:2:0, Y + U + V
-  readonly UYVA: number; // UYVY with alpha plane
-  readonly P216: number; // Planar 4:2:2, 16-bit Y + interleaved 16-bit UV
-  readonly PA16: number; // P216 with additional 16-bit alpha plane
+  /** Fast compressed video codec */
+  readonly VMX1: number;
+  /** 32-bit floating-point planar audio */
+  readonly FPA1: number;
+  /** 16bpp YUV 4:2:2 */
+  readonly UYVY: number;
+  /** 16bpp YUV 4:2:2, YUYV pixel order */
+  readonly YUY2: number;
+  /** 32bpp BGRA */
+  readonly BGRA: number;
+  /** Planar 4:2:0, Y + interleaved UV */
+  readonly NV12: number;
+  /** Planar 4:2:0, Y + U + V */
+  readonly YV12: number;
+  /** UYVY with alpha plane */
+  readonly UYVA: number;
+  /** Planar 4:2:2, 16-bit Y + interleaved 16-bit UV */
+  readonly P216: number;
+  /** P216 with additional 16-bit alpha plane */
+  readonly PA16: number;
 };
-export type CodecValue = typeof Codec[keyof typeof Codec];
+export type CodecValue = number;
 
 export declare const Quality: {
   /** Let receivers negotiate the highest quality they all support. */
@@ -94,6 +105,15 @@ export interface Tally {
   program: number;
 }
 
+/** Tally to report with Receiver.setTally: booleans or 0/1. */
+export interface TallyInput {
+  preview?: boolean | number;
+  program?: boolean | number;
+}
+
+/** Bytes accepted as frame data. */
+export type FrameData = ArrayBufferView | ArrayBuffer;
+
 export interface TallyResult {
   /** 1 if tally changed, 0 if timed out or unchanged. */
   changed: number;
@@ -121,10 +141,7 @@ export interface Statistics {
 }
 
 /**
- * Represents a media frame for sending or receiving.
- *
- * Always zero-initialise before filling in fields:
- * the underlying C library requires unused fields to be 0.
+ * A frame to send. Fields not listed for a frame type are ignored.
  *
  * ### Video frame (sending)
  * ```js
@@ -157,11 +174,11 @@ export interface Statistics {
  * ### Metadata frame (sending)
  * ```js
  * {
- *   type:         FrameType.Metadata,
- *   timestamp:    -1n,
- *   frameMetadata: '<meta>...</meta>', // UTF-8 XML string
+ *   type: FrameType.Metadata,
+ *   data: '<meta>...</meta>', // UTF-8 XML string
  * }
  * ```
+ * Sender.sendMetadata(xml) is a shorthand for this.
  */
 export interface MediaFrame {
   /** FrameType — determines which other fields are relevant. */
@@ -169,10 +186,10 @@ export interface MediaFrame {
 
   /**
    * Presentation timestamp where 1 second = 10,000,000 units.
-   * Pass `-1n` to let the library generate timestamps and throttle to the
-   * specified frame rate or sample rate automatically.
+   * Pass `-1n` (the default) to let the library generate timestamps and pace
+   * sends to the frame rate or sample rate.
    */
-  timestamp?: bigint;
+  timestamp?: bigint | number;
 
   /**
    * Pixel or audio format.
@@ -193,11 +210,11 @@ export interface MediaFrame {
   stride?: number;
   /** Bitmask of VideoFlags values. */
   flags?: number;
-  /** Frame rate numerator. e.g. 60 for 60 fps. */
+  /** Frame rate numerator, e.g. 60 for 60 fps. Default 30; must be positive. */
   frameRateN?: number;
-  /** Frame rate denominator. e.g. 1 for 60 fps, 1001 for 59.94 fps. */
+  /** Frame rate denominator, e.g. 1 for 60 fps, 1001 for 59.94 fps. Default 1. */
   frameRateD?: number;
-  /** Display aspect ratio as width/height, e.g. 1.7778 for 16:9. */
+  /** Display aspect ratio as width/height, e.g. 1.7778 for 16:9. Default width / height. */
   aspectRatio?: number;
   colorSpace?: ColorSpaceValue;
 
@@ -215,18 +232,48 @@ export interface MediaFrame {
    *
    * - **Video:** uncompressed pixel data (or pre-compressed VMX1 data when codec is VMX1)
    * - **Audio:** planar float32 — total size = channels × samplesPerChannel × 4 bytes
-   * - **Metadata:** not used; put XML in frameMetadata instead
+   * - **Metadata:** the XML, as a string
+   *
+   * Do not modify it until send() settles.
    */
-  data?: Buffer | null;
+  data?: FrameData | string | null;
 
   /**
-   * Receive-only. Present when ReceiveFlags.IncludeCompressed or CompressedOnly is set.
-   * Contains the original VMX1-compressed frame suitable for muxing into AVI/MOV.
+   * Per-frame metadata attached to a video or audio frame, as a UTF-8 XML
+   * string of up to 65 536 bytes. For a metadata frame it is accepted in
+   * place of data, as earlier versions required.
    */
-  compressedData?: Buffer | null;
-
-  /** Per-frame metadata as a UTF-8 XML string. Up to 65 536 bytes. */
   frameMetadata?: string | null;
+}
+
+/** A frame returned by Receiver.receive() or Sender.receive(). */
+export interface ReceivedFrame {
+  type: FrameTypeValue;
+  /** 1 second = 10,000,000 units. */
+  timestamp: bigint;
+  codec: CodecValue;
+  width: number;
+  height: number;
+  stride: number;
+  flags: number;
+  frameRateN: number;
+  frameRateD: number;
+  aspectRatio: number;
+  colorSpace: number;
+  sampleRate: number;
+  channels: number;
+  samplesPerChannel: number;
+  /** Metadata frames only: the XML string. */
+  metadata?: string;
+  /** Pixel, audio or metadata bytes; an independent copy, safe to keep. */
+  data: Buffer | null;
+  /**
+   * Present when ReceiveFlags.IncludeCompressed or CompressedOnly is set:
+   * the original VMX1-compressed frame, suitable for muxing into AVI/MOV.
+   */
+  compressedData: Buffer | null;
+  /** Per-frame metadata, if the sender attached any. */
+  frameMetadata: string | null;
 }
 
 // ============================================================
@@ -258,8 +305,15 @@ export declare class Receiver {
     flags?: ReceiveFlagsValue,
   );
 
-  /** Disconnect and free all resources. Safe to call multiple times. */
+  /**
+   * Disconnect and free all resources. Safe to call multiple times. Pending
+   * receive() and getTally() calls finish (at the latest when their timeout
+   * runs out) before the native receiver is released.
+   */
   destroy(): void;
+
+  /** Whether destroy() has been called. */
+  readonly destroyed: boolean;
 
   /** Supports the `using` keyword (TC39 explicit resource management). */
   [Symbol.dispose](): void;
@@ -267,7 +321,7 @@ export declare class Receiver {
   /**
    * Wait for the next incoming frame.
    *
-   * Resolves with a MediaFrame, or `null` if the timeout expires before a frame arrives.
+   * Resolves with a ReceivedFrame, or `null` if the timeout expires before a frame arrives.
    * The returned Buffers are independent copies — safe to keep across calls.
    *
    * @param timeoutMs - Maximum time to wait in milliseconds. Default 1000.
@@ -280,19 +334,19 @@ export declare class Receiver {
    *   if (frame.type === FrameType.Video) processVideo(frame);
    * }
    */
-  receive(timeoutMs?: number, frameTypes?: number): Promise<MediaFrame | null>;
+  receive(timeoutMs?: number, frameTypes?: number): Promise<ReceivedFrame | null>;
 
   /**
-   * Send a metadata frame back to the sender. Only FrameType.Metadata is supported.
+   * Send metadata back to the sender: an XML string, or a FrameType.Metadata frame.
    * @returns 1 on success, 0 on failure.
    */
-  sendMetadata(frame: Pick<MediaFrame, 'frameMetadata' | 'timestamp'>): number;
+  sendMetadata(metadata: string | MediaFrame): number;
 
   /**
    * Report this receiver's tally state to the sender.
    * @param tally - preview and program tally (0 = off, 1 = on)
    */
-  setTally(tally: Tally): void;
+  setTally(tally: TallyInput): void;
 
   /**
    * Wait for a tally change from the sender.
@@ -339,8 +393,14 @@ export declare class Sender {
    */
   constructor(name: string, quality?: QualityValue);
 
-  /** Shut down and release resources. Safe to call multiple times. */
+  /**
+   * Stop sending and release resources. Safe to call multiple times. Frames
+   * already passed to send() are delivered before the native sender is released.
+   */
   destroy(): void;
+
+  /** Whether destroy() has been called. */
+  readonly destroyed: boolean;
 
   /** Supports the `using` keyword (TC39 explicit resource management). */
   [Symbol.dispose](): void;
@@ -356,7 +416,10 @@ export declare class Sender {
   get connections(): number;
 
   /**
-   * Send a frame to all connected receivers.
+   * Send a frame to all connected receivers. Encoding runs on a background
+   * thread, and frames reach the network in the order send() was called.
+   * With a generated timestamp (-1n), libomt paces video to frameRateN /
+   * frameRateD: sending faster makes each call wait for its slot.
    *
    * **Video frame** — must set type, codec, width, height, stride, frameRateN,
    * frameRateD, and data.
@@ -364,13 +427,15 @@ export declare class Sender {
    * **Audio frame** — must set type, codec (FPA1), sampleRate, channels,
    * samplesPerChannel, and data.
    *
-   * **Metadata frame** — must set type and frameMetadata.
+   * **Metadata frame** — must set type and data (an XML string).
    *
-   * @returns 1 on success, 0 if no receivers are connected or on error.
+   * Throws a TypeError or RangeError for an invalid frame.
+   *
+   * @returns Resolves with the number of bytes sent, 0 when nothing was sent.
    *
    * @example
    * // Send a UYVY video frame at 60 fps
-   * tx.send({
+   * await tx.send({
    *   type:       FrameType.Video,
    *   timestamp:  -1n,
    *   codec:      Codec.UYVY,
@@ -385,7 +450,7 @@ export declare class Sender {
    *
    * @example
    * // Send stereo 48 kHz audio (480 samples per frame = 10 ms)
-   * tx.send({
+   * await tx.send({
    *   type:              FrameType.Audio,
    *   timestamp:         -1n,
    *   codec:             Codec.FPA1,
@@ -395,13 +460,16 @@ export declare class Sender {
    *   data:              audioBuffer,  // 2 × 480 × 4 = 3840 bytes, planar float32
    * });
    */
-  send(frame: MediaFrame): number;
+  send(frame: MediaFrame): Promise<number>;
+
+  /** Send an XML metadata frame to all connected receivers. */
+  sendMetadata(xml: string): Promise<number>;
 
   /**
    * Wait for an incoming metadata frame from a receiver.
    * Resolves with null on timeout.
    */
-  receive(timeoutMs?: number): Promise<MediaFrame | null>;
+  receive(timeoutMs?: number): Promise<ReceivedFrame | null>;
 
   /**
    * Wait for a tally change across all connected receivers.
@@ -437,8 +505,14 @@ export declare class Sender {
 // ============================================================
 
 /**
+ * Whether the native addon loaded. Where it did not (unsupported platform),
+ * the enums still work and everything else throws an error with code
+ * ERR_OMT_UNSUPPORTED.
+ */
+export declare function isSupported(): boolean;
+
+/**
  * Returns the list of sources currently discoverable on the network.
- * The array is valid until the next call; copy strings if you need to keep them.
  *
  * @example
  * const sources = getAddresses();

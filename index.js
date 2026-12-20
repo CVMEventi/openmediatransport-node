@@ -1,37 +1,81 @@
-import { createRequire } from 'module';
+import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-let binding;
+let binding = null;
+let loadError = null;
 try {
   binding = require('./build/Release/omt.node');
-} catch {
-  const msg =
-    `openmediatransport native addon is not available on platform "${process.platform}". ` +
-    `Supported platforms are macOS and Windows.`;
-  const unsupported = () => { throw new Error(msg); };
-  const enumNames = ['FrameType', 'Codec', 'Quality', 'ColorSpace', 'VideoFlags', 'PreferredVideoFormat', 'ReceiveFlags'];
-  binding = new Proxy({}, {
-    get(_, prop) {
-      if (enumNames.includes(String(prop))) return {};
-      return unsupported;
-    }
-  });
+} catch (err) {
+  loadError = err;
 }
 
 // ============================================================
-// Enums
+// Enums (values from libomt.h)
 // ============================================================
 
-export const FrameType            = binding.FrameType;
-export const Codec                = binding.Codec;
-export const Quality              = binding.Quality;
-export const ColorSpace           = binding.ColorSpace;
-export const VideoFlags           = binding.VideoFlags;
-export const PreferredVideoFormat = binding.PreferredVideoFormat;
-export const ReceiveFlags         = binding.ReceiveFlags;
+export const FrameType = Object.freeze({ None: 0, Metadata: 1, Video: 2, Audio: 4 });
 
-const ALL_FRAME_TYPES = (FrameType.Video | FrameType.Audio | FrameType.Metadata) || 7;
+const fourCC = (s) => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
+
+export const Codec = Object.freeze({
+  VMX1: fourCC('VMX1'),
+  FPA1: fourCC('FPA1'),
+  UYVY: fourCC('UYVY'),
+  YUY2: fourCC('YUY2'),
+  BGRA: fourCC('BGRA'),
+  NV12: fourCC('NV12'),
+  YV12: fourCC('YV12'),
+  UYVA: fourCC('UYVA'),
+  P216: fourCC('P216'),
+  PA16: fourCC('PA16'),
+});
+
+export const Quality = Object.freeze({ Default: 0, Low: 1, Medium: 50, High: 100 });
+
+export const ColorSpace = Object.freeze({ Undefined: 0, BT601: 601, BT709: 709 });
+
+export const VideoFlags = Object.freeze({
+  None: 0,
+  Interlaced: 1,
+  Alpha: 2,
+  PreMultiplied: 4,
+  Preview: 8,
+  HighBitDepth: 16,
+});
+
+export const PreferredVideoFormat = Object.freeze({
+  UYVY: 0,
+  UYVYorBGRA: 1,
+  BGRA: 2,
+  UYVYorUYVA: 3,
+  UYVYorUYVAorP216orPA16: 4,
+  P216: 5,
+});
+
+export const ReceiveFlags = Object.freeze({ None: 0, Preview: 1, IncludeCompressed: 2, CompressedOnly: 4 });
+
+const ALL_FRAME_TYPES = FrameType.Video | FrameType.Audio | FrameType.Metadata;
+
+// ============================================================
+// Native addon access
+// ============================================================
+
+/** Whether the native addon loaded on this platform. */
+export const isSupported = () => binding !== null;
+
+function native() {
+  if (binding) return binding;
+  const err = new Error(
+    `openmediatransport is not available on ${process.platform}-${process.arch}: ` +
+    `supported platforms are macOS, Windows (x64, arm64) and Linux (x64, arm64).`,
+    { cause: loadError },
+  );
+  err.code = 'ERR_OMT_UNSUPPORTED';
+  throw err;
+}
+
+const metadataFrame = (xml) => ({ type: FrameType.Metadata, data: xml });
 
 // ============================================================
 // Receiver
@@ -46,18 +90,17 @@ export class Receiver {
    * @param {number} [format] - Preferred uncompressed video format (PreferredVideoFormat)
    * @param {number} [flags] - ReceiveFlags bitmask
    */
-  constructor(
-    address,
-    frameTypes = ALL_FRAME_TYPES,
-    format = PreferredVideoFormat.UYVY ?? 0,
-    flags = ReceiveFlags.None ?? 0,
-  ) {
-    const inst = binding.receiveCreate(address, frameTypes, format, flags);
-    if (!inst) throw new Error(`Failed to connect to "${address}"`);
+  constructor(address, frameTypes = ALL_FRAME_TYPES, format = PreferredVideoFormat.UYVY, flags = ReceiveFlags.None) {
+    const inst = native().receiveCreate(address, frameTypes, format, flags);
+    if (!inst) throw new Error(`Failed to create a receiver for "${address}"`);
     this.#instance = inst;
   }
 
-  /** Disconnect and release resources. Safe to call multiple times. */
+  /**
+   * Disconnect and release resources. Safe to call more than once. Pending
+   * receive() and getTally() calls finish (at the latest when their timeout
+   * runs out) before the native receiver is released.
+   */
   destroy() {
     if (this.#instance) {
       binding.receiveDestroy(this.#instance);
@@ -65,41 +108,42 @@ export class Receiver {
     }
   }
 
-  /** Supports the `using` keyword (explicit resource management proposal). */
+  /** Whether destroy() has been called. */
+  get destroyed() { return !this.#instance; }
+
   [Symbol.dispose]() { this.destroy(); }
 
-  #assertAlive() {
+  #alive() {
     if (!this.#instance) throw new Error('Receiver has been destroyed');
+    return this.#instance;
   }
 
   /**
-   * Wait for the next incoming frame.
+   * Wait for the next frame.
    * @param {number} [timeoutMs] - Max wait time in milliseconds
    * @param {number} [frameTypes] - Frame types to accept (defaults to all)
-   * @returns {Promise<object|null>} OMTMediaFrame object or null on timeout
+   * @returns {Promise<object|null>} The frame, or null on timeout
    */
   receive(timeoutMs = 1000, frameTypes = ALL_FRAME_TYPES) {
-    this.#assertAlive();
-    return binding.receive(this.#instance, frameTypes, timeoutMs);
+    return binding.receive(this.#alive(), frameTypes, timeoutMs);
   }
 
   /**
-   * Send a metadata frame back to the sender.
-   * @param {object} frame
+   * Send a metadata frame to the sender.
+   * @param {string|object} metadata - XML string, or a metadata frame object
    * @returns {number}
    */
-  sendMetadata(frame) {
-    this.#assertAlive();
-    return binding.receiveSend(this.#instance, frame);
+  sendMetadata(metadata) {
+    const frame = typeof metadata === 'string' ? metadataFrame(metadata) : metadata;
+    return binding.receiveSend(this.#alive(), frame);
   }
 
   /**
    * Report tally state to the sender.
-   * @param {{ preview: number, program: number }} tally
+   * @param {{ preview: boolean|number, program: boolean|number }} tally
    */
   setTally(tally) {
-    this.#assertAlive();
-    binding.receiveSetTally(this.#instance, tally);
+    binding.receiveSetTally(this.#alive(), tally);
   }
 
   /**
@@ -108,46 +152,38 @@ export class Receiver {
    * @returns {Promise<{ changed: number, tally: { preview: number, program: number } }>}
    */
   getTally(timeoutMs = 1000) {
-    this.#assertAlive();
-    return binding.receiveGetTally(this.#instance, timeoutMs);
+    return binding.receiveGetTally(this.#alive(), timeoutMs);
   }
 
   /**
-   * Dynamically change receive flags (e.g. switch to/from preview mode).
+   * Change receive flags (e.g. switch to or from preview mode).
    * @param {number} flags - ReceiveFlags bitmask
    */
   setFlags(flags) {
-    this.#assertAlive();
-    binding.receiveSetFlags(this.#instance, flags);
+    binding.receiveSetFlags(this.#alive(), flags);
   }
 
   /**
-   * Suggest a preferred encoding quality to the sender.
+   * Suggest an encoding quality to the sender.
    * @param {number} quality - Quality enum value
    */
   setSuggestedQuality(quality) {
-    this.#assertAlive();
-    binding.receiveSetSuggestedQuality(this.#instance, quality);
+    binding.receiveSetSuggestedQuality(this.#alive(), quality);
   }
 
-  /**
-   * @returns {{ productName: string, manufacturer: string, version: string }}
-   */
+  /** @returns {{ productName: string, manufacturer: string, version: string }} */
   getSenderInformation() {
-    this.#assertAlive();
-    return binding.receiveGetSenderInformation(this.#instance);
+    return binding.receiveGetSenderInformation(this.#alive());
   }
 
   /** @returns {object} Video statistics */
   getVideoStatistics() {
-    this.#assertAlive();
-    return binding.receiveGetVideoStatistics(this.#instance);
+    return binding.receiveGetVideoStatistics(this.#alive());
   }
 
   /** @returns {object} Audio statistics */
   getAudioStatistics() {
-    this.#assertAlive();
-    return binding.receiveGetAudioStatistics(this.#instance);
+    return binding.receiveGetAudioStatistics(this.#alive());
   }
 }
 
@@ -162,13 +198,17 @@ export class Sender {
    * @param {string} name - Source name (without hostname)
    * @param {number} [quality] - Encoding quality (Quality enum)
    */
-  constructor(name, quality = Quality.Default ?? 0) {
-    const inst = binding.sendCreate(name, quality);
+  constructor(name, quality = Quality.Default) {
+    const inst = native().sendCreate(name, quality);
     if (!inst) throw new Error(`Failed to create sender "${name}"`);
     this.#instance = inst;
   }
 
-  /** Shut down and release resources. Safe to call multiple times. */
+  /**
+   * Stop sending and release resources. Safe to call more than once. Frames
+   * already passed to send() are still delivered before the native sender
+   * is released.
+   */
   destroy() {
     if (this.#instance) {
       binding.sendDestroy(this.#instance);
@@ -176,43 +216,53 @@ export class Sender {
     }
   }
 
-  /** Supports the `using` keyword (explicit resource management proposal). */
+  /** Whether destroy() has been called. */
+  get destroyed() { return !this.#instance; }
+
   [Symbol.dispose]() { this.destroy(); }
 
-  #assertAlive() {
+  #alive() {
     if (!this.#instance) throw new Error('Sender has been destroyed');
+    return this.#instance;
   }
 
   /** Discovery address in "HOSTNAME (NAME)" format. */
   get address() {
-    this.#assertAlive();
-    return binding.sendGetAddress(this.#instance);
+    return binding.sendGetAddress(this.#alive());
   }
 
-  /** Current number of connected receiver connections. */
+  /** Number of receiver connections (each receiver opens one for video/metadata and one for audio). */
   get connections() {
-    this.#assertAlive();
-    return binding.sendConnections(this.#instance);
+    return binding.sendConnections(this.#alive());
   }
 
   /**
-   * Send a frame to all connected receivers.
-   * @param {object} frame - OMTMediaFrame object
-   * @returns {number}
+   * Send a frame to all connected receivers. Encoding runs off the main
+   * thread; frames are sent in the order send() was called. Do not modify
+   * frame.data until the promise settles.
+   * @param {object} frame
+   * @returns {Promise<number>}
    */
   send(frame) {
-    this.#assertAlive();
-    return binding.send(this.#instance, frame);
+    return binding.send(this.#alive(), frame);
   }
 
   /**
-   * Wait for an incoming metadata frame from a receiver.
+   * Send a metadata frame (an XML string) to all connected receivers.
+   * @param {string} xml
+   * @returns {Promise<number>}
+   */
+  sendMetadata(xml) {
+    return this.send(metadataFrame(xml));
+  }
+
+  /**
+   * Wait for a metadata frame from a receiver.
    * @param {number} [timeoutMs]
    * @returns {Promise<object|null>}
    */
   receive(timeoutMs = 1000) {
-    this.#assertAlive();
-    return binding.sendReceive(this.#instance, timeoutMs);
+    return binding.sendReceive(this.#alive(), timeoutMs);
   }
 
   /**
@@ -221,52 +271,43 @@ export class Sender {
    * @returns {Promise<{ changed: number, tally: { preview: number, program: number } }>}
    */
   getTally(timeoutMs = 1000) {
-    this.#assertAlive();
-    return binding.sendGetTally(this.#instance, timeoutMs);
+    return binding.sendGetTally(this.#alive(), timeoutMs);
   }
 
-  /**
-   * @param {{ productName?: string, manufacturer?: string, version?: string }} info
-   */
+  /** @param {{ productName?: string, manufacturer?: string, version?: string }} info */
   setSenderInformation(info) {
-    this.#assertAlive();
-    binding.sendSetSenderInformation(this.#instance, info);
+    binding.sendSetSenderInformation(this.#alive(), info);
   }
 
   /**
-   * Add XML metadata sent to every receiver on connect.
-   * @param {string} metadata - UTF-8 XML string
+   * Add XML metadata sent to every receiver when it connects.
+   * @param {string} metadata
    */
   addConnectionMetadata(metadata) {
-    this.#assertAlive();
-    binding.sendAddConnectionMetadata(this.#instance, metadata);
+    binding.sendAddConnectionMetadata(this.#alive(), metadata);
   }
 
   /** Remove all connection metadata. */
   clearConnectionMetadata() {
-    this.#assertAlive();
-    binding.sendClearConnectionMetadata(this.#instance);
+    binding.sendClearConnectionMetadata(this.#alive());
   }
 
   /**
    * Redirect receivers to a different address.
-   * @param {string|null} newAddress - Pass null to disable redirect
+   * @param {string|null} newAddress - null disables the redirect
    */
   setRedirect(newAddress) {
-    this.#assertAlive();
-    binding.sendSetRedirect(this.#instance, newAddress);
+    binding.sendSetRedirect(this.#alive(), newAddress);
   }
 
   /** @returns {object} Video statistics */
   getVideoStatistics() {
-    this.#assertAlive();
-    return binding.sendGetVideoStatistics(this.#instance);
+    return binding.sendGetVideoStatistics(this.#alive());
   }
 
   /** @returns {object} Audio statistics */
   getAudioStatistics() {
-    this.#assertAlive();
-    return binding.sendGetAudioStatistics(this.#instance);
+    return binding.sendGetAudioStatistics(this.#alive());
   }
 }
 
@@ -274,19 +315,19 @@ export class Sender {
 // Utility
 // ============================================================
 
-/** @returns {string[]} Currently discoverable sources on the network */
-export const getAddresses = () => binding.discoveryGetAddresses();
+/** @returns {string[]} Sources currently discovered on the network */
+export const getAddresses = () => native().discoveryGetAddresses();
 
 /**
  * Override the log file path. Pass null to disable file logging.
  * @param {string|null} filename
  */
-export const setLoggingFilename = (filename) => binding.setLoggingFilename(filename);
+export const setLoggingFilename = (filename) => native().setLoggingFilename(filename);
 
 /** Process-scoped settings that override ~/.OMT/settings.xml for this run. */
-export const settings = {
-  getString:  (name)        => binding.settingsGetString(name),
-  setString:  (name, value) => binding.settingsSetString(name, value),
-  getInteger: (name)        => binding.settingsGetInteger(name),
-  setInteger: (name, value) => binding.settingsSetInteger(name, value),
-};
+export const settings = Object.freeze({
+  getString:  (name)        => native().settingsGetString(name),
+  setString:  (name, value) => native().settingsSetString(name, value),
+  getInteger: (name)        => native().settingsGetInteger(name),
+  setInteger: (name, value) => native().settingsSetInteger(name, value),
+});
