@@ -91,7 +91,9 @@ let frameCount = 0;
 const logEvery = fps * 5; // log every 5 seconds worth of frames
 
 while (running) {
-  tx.send(frame);
+  // send() resolves once libomt has taken the frame. With timestamp -1n the
+  // library paces video to the frame rate, so this loop runs at `fps`.
+  await tx.send(frame);
   frameCount++;
 
   if (frameCount % logEvery === 0) {
@@ -102,10 +104,6 @@ while (running) {
       `  codec ms/frame: ${Number(stats.codecTimeSinceLast)}`,
     );
   }
-
-  // When timestamp is -1n the library paces us, but we still yield to the
-  // event loop so the process stays responsive to signals and async work.
-  await new Promise(r => setImmediate(r));
 }
 
 // ── Cleanup ───────────────────────────────────────────────────────────────────

@@ -8,7 +8,7 @@
  * Run:  node examples/loopback.js
  */
 
-import { Sender, Receiver, FrameType, Codec, ColorSpace, Quality, PreferredVideoFormat } from '..';
+import { Sender, Receiver, FrameType, Codec, ColorSpace, Quality, PreferredVideoFormat } from '../index.js';
 
 // ── Sender setup ──────────────────────────────────────────────────────────────
 
@@ -62,43 +62,45 @@ function makeAudioFrame() {
 let framesSent = 0;
 let running = true;
 
-const sendInterval = setInterval(() => {
-  if (!running) return;
+// send() resolves once libomt has taken the frame, and with timestamp -1n
+// libomt paces each stream to its rate: one loop per stream keeps both on time.
+async function sendVideo() {
+  while (running) {
+    await tx.send({
+      type:       FrameType.Video,
+      timestamp:  -1n,
+      codec:      Codec.UYVY,
+      width:      W,
+      height:     H,
+      stride,
+      frameRateN: FPS,
+      frameRateD: 1,
+      colorSpace: ColorSpace.BT709,
+      data:       makeVideoFrame(),
+    });
 
-  // Send one video frame
-  tx.send({
-    type:       FrameType.Video,
-    timestamp:  -1n,
-    codec:      Codec.UYVY,
-    width:      W,
-    height:     H,
-    stride,
-    frameRateN: FPS,
-    frameRateD: 1,
-    colorSpace: ColorSpace.BT709,
-    data:       makeVideoFrame(),
-  });
+    // A metadata frame every 30 video frames (~1 s)
+    if (++framesSent % FPS === 0) {
+      await tx.sendMetadata(`<status><frame>${framesSent}</frame><time>${Date.now()}</time></status>`);
+    }
+  }
+}
 
-  // Send one audio frame
-  tx.send({
-    type:             FrameType.Audio,
-    timestamp:        -1n,
-    codec:            Codec.FPA1,
-    sampleRate:       SAMPLE_RATE,
-    channels:         CHANNELS,
-    samplesPerChannel: SPF,
-    data:             makeAudioFrame(),
-  });
-
-  // Send a metadata frame every 30 video frames (~1 s)
-  if (++framesSent % FPS === 0) {
-    tx.send({
-      type:          FrameType.Metadata,
-      timestamp:     -1n,
-      frameMetadata: `<status><frame>${framesSent}</frame><time>${Date.now()}</time></status>`,
+async function sendAudio() {
+  while (running) {
+    await tx.send({
+      type:             FrameType.Audio,
+      timestamp:        -1n,
+      codec:            Codec.FPA1,
+      sampleRate:       SAMPLE_RATE,
+      channels:         CHANNELS,
+      samplesPerChannel: SPF,
+      data:             makeAudioFrame(),
     });
   }
-}, 1000 / FPS);
+}
+
+const sending = Promise.all([sendVideo(), sendAudio()]);
 
 // ── Give the sender a moment to start advertising, then connect ───────────────
 
@@ -148,7 +150,7 @@ while (running && videoReceived < MAX_FRAMES) {
     }
     case FrameType.Metadata: {
       metaReceived++;
-      console.log(`[metadata #${metaReceived}]  ${frame.frameMetadata}`);
+      console.log(`[metadata #${metaReceived}]  ${frame.metadata}`);
       break;
     }
   }
@@ -156,8 +158,8 @@ while (running && videoReceived < MAX_FRAMES) {
 
 // ── Results ───────────────────────────────────────────────────────────────────
 
-clearInterval(sendInterval);
 running = false;
+await sending;
 
 const vStats = tx.getVideoStatistics();
 const aStats = tx.getAudioStatistics();

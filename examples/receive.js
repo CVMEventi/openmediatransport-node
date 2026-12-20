@@ -6,7 +6,7 @@
  *  or:  node examples/receive.js omt://192.168.1.10:6400
  */
 
-import { Receiver, FrameType, Codec, getAddresses, PreferredVideoFormat, ReceiveFlags } from '..';
+import { Receiver, FrameType, Codec, getAddresses, PreferredVideoFormat, ReceiveFlags } from '../index.js';
 
 // ── Resolve address ───────────────────────────────────────────────────────────
 
@@ -101,7 +101,7 @@ while (true) {
       break;
 
     case FrameType.Metadata:
-      console.log('[metadata]', frame.frameMetadata?.slice(0, 120));
+      console.log('[metadata]', frame.metadata?.slice(0, 120));
       break;
   }
 }

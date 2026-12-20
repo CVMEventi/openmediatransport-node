@@ -1,15 +1,42 @@
 {
   "name": "openmediatransport",
-  "version": "0.0.10",
+  "version": "0.1.0",
+  "description": "Node.js bindings for the Open Media Transport (OMT) library",
+  "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "binding.gyp",
+    "src/",
+    "lib/",
+    "scripts/install.cjs",
+    "LICENSE"
+  ],
   "gypfile": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "darwin",
+    "win32",
+    "linux"
+  ],
   "scripts": {
     "install": "node scripts/install.cjs",
     "build": "node-gyp rebuild",
     "build:debug": "node-gyp rebuild --debug",
     "clean": "node-gyp clean",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test test/*.test.js",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "keywords": [
     "omt",
@@ -28,13 +55,12 @@
     "url": "https://github.com/CVMEventi/openmediatransport-node/issues"
   },
   "homepage": "https://github.com/CVMEventi/openmediatransport-node#readme",
-  "description": "Node.js bindings for the Open Media Transport (OMT) library",
-  "type": "module",
   "dependencies": {
-    "node-addon-api": "^8.0.0"
+    "node-addon-api": "^8.9.2"
   },
   "devDependencies": {
-    "node-gyp": "^10.0.0",
-    "@types/node": "^24.12.4"
+    "@types/node": "^26.6.12",
+    "node-gyp": "^13.2.0",
+    "typescript": "^7.1.2"
   }
 }
