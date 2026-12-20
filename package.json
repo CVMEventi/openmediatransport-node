@@ -1,6 +1,6 @@
 {
   "name": "openmediatransport",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Node.js bindings for the Open Media Transport (OMT) library",
   "type": "module",
   "main": "index.js",

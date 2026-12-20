@@ -336,6 +336,7 @@ typedef struct OMTMediaFrame
 
 typedef long long omt_receive_t;
 typedef long long omt_send_t;
+typedef void (*OMTLoggingCallback)(const char *);
 
 #ifdef __cplusplus
 extern "C" {
@@ -551,6 +552,11 @@ extern "C" {
     void omt_setloggingfilename(const char* filename);
 
     /**
+    * Specify a log line callback, or null to disable.
+    */
+    void omt_setloggingcallback(OMTLoggingCallback callback);
+
+    /**
     * =================================================
     * Settings
     * 
@@ -592,6 +598,12 @@ extern "C" {
     * Set the specified setting to an integer value.
     */
     void omt_settings_set_integer(const char* name, int value);
+
+    /**
+    * Shutdown Logging and Discovery background threads.
+    * This should only ever be called once before process exit after all senders and receivers have been destroyed first.
+    */
+    void omt_shutdown();
 
 #ifdef __cplusplus
 }
